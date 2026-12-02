@@ -23,6 +23,7 @@ An empty trades file is fine (no trades in window / weekend): latest is still
 re-pruned and last_refresh still advances.
 """
 import json
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -101,6 +102,17 @@ def main() -> int:
     meta_path.write_text(json.dumps(meta, indent=1) + "\n")
     print(f"meta: last_refresh updated, last_trade_date={meta['last_trade_date']}, "
           f"fetch ok={meta.get('last_fetch', {}).get('ok')} -> {meta_path}")
+
+    # ---- NSDL active-list snapshot (dashboard fallback) --------------------
+    # Rides on this daily job because the workflow file can't be edited from
+    # Claude sessions. Actions only; staged for the workflow's commit step;
+    # never allowed to fail the trades refresh.
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        try:
+            import snapshot_nsdl
+            snapshot_nsdl.main(root)
+        except Exception as e:
+            print(f"NSDL snapshot skipped: {e}")
     return 0
 
 
