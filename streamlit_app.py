@@ -1,7 +1,9 @@
 """
 India Bond Maturity Tracker — Streamlit app.
 
-Data is pulled directly from the NSDL public API and cached for 24 hours.
+Data is pulled directly from the NSDL public API and cached for 24 hours;
+if NSDL is down the app serves the saved copy in data/nsdl_active_snapshot.csv
+(refreshed daily by snapshot_nsdl.py) with a banner saying so.
 MF yield enrichment (Yield / As of / Holders) comes from data/mf_yields.csv
 in this repo, built fortnightly from the debt-scheme portfolio disclosures
 of HDFC, SBI, ICICI Prudential, Aditya Birla SL, Axis, Nippon, Kotak, UTI
@@ -486,6 +488,20 @@ HEADERS = {
     "Accept": "*/*",
 }
 
+# Saved copy of NSDL's active list, committed daily by the secondary-trades
+# workflow (snapshot_nsdl.py). Served when NSDL's own server is down or
+# refusing the app (it returned 503 on 2026-12-02, which used to take the
+# whole dashboard down).
+NSDL_SNAPSHOT_URL = (
+    "https://raw.githubusercontent.com/k13-spec/bond-tracker"
+    "/main/data/nsdl_active_snapshot.csv"
+)
+NSDL_SNAPSHOT_META_URL = (
+    "https://raw.githubusercontent.com/k13-spec/bond-tracker"
+    "/main/data/nsdl_snapshot_meta.json"
+)
+NSDL_RETRY_SECONDS = 900   # after a failed live download, wait before retrying
+
 MF_YIELDS_URL = (
     "https://raw.githubusercontent.com/k13-spec/bond-tracker"
     "/main/data/mf_yields.csv"
@@ -642,34 +658,59 @@ def _listing(mode: str | None) -> str:
 PERP_YEAR = 9999     # NSDL's placeholder redemption year for perpetuals
 
 
-@st.cache_data(ttl=86400, show_spinner=False)   # cache 24 hours
-def load_bonds() -> pd.DataFrame:
-    """Download and parse the active bond list from NSDL. Cached 24 h."""
-    session = requests.Session()
-    session.headers.update(HEADERS)
-    session.get("https://www.indiabondinfo.nsdl.com/CBDServices/", timeout=15)
-    time.sleep(0.3)
+class NSDLUnavailable(RuntimeError):
+    """NSDL's live list failed AND no saved copy could be loaded."""
 
-    resp = session.get(
-        f"{BASE_API}/listofsecurities?type=Active",
-        timeout=120,
-        stream=True,
-    )
-    resp.raise_for_status()
-    data = resp.content
 
-    warnings.filterwarnings("ignore", category=UserWarning)
-    wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    ws = wb.active
-    rows = list(ws.iter_rows(values_only=True))
-    headers = rows[0]
+def _download_nsdl_active() -> tuple[list, list]:
+    """Live download of NSDL's active list -> (headers, data rows).
 
+    Three attempts with a short back-off: NSDL's server throws transient
+    5xx errors and dropped connections.
+    """
+    last = None
+    for attempt in range(3):
+        try:
+            session = requests.Session()
+            session.headers.update(HEADERS)
+            try:      # cookie-priming visit; best-effort
+                session.get("https://www.indiabondinfo.nsdl.com/CBDServices/",
+                            timeout=15)
+            except requests.RequestException:
+                pass
+            time.sleep(0.3)
+
+            resp = session.get(
+                f"{BASE_API}/listofsecurities?type=Active",
+                timeout=(15, 120),
+                stream=True,
+            )
+            resp.raise_for_status()
+            data = resp.content
+
+            warnings.filterwarnings("ignore", category=UserWarning)
+            wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True,
+                                        data_only=True)
+            rows = list(wb.active.iter_rows(values_only=True))
+            if len(rows) < 2:
+                raise ValueError("NSDL returned an empty list")
+            return list(rows[0]), rows[1:]
+        except Exception as e:
+            last = e
+            if attempt < 2:
+                time.sleep(2 * (attempt + 1))
+    raise last
+
+
+def _parse_nsdl_rows(headers, rows) -> pd.DataFrame:
+    """NSDL active-list rows (live download or saved copy) -> bond table."""
     col = {h: i for i, h in enumerate(headers) if h}
+    isin_idx = col.get("ISIN", 1)
 
     def g(row, *names):
         for n in names:
             idx = col.get(n)
-            if idx is not None and row[idx] is not None:
+            if idx is not None and idx < len(row) and row[idx] is not None:
                 v = str(row[idx]).strip()
                 if v and v not in ("-", "N.A.", "NA"):
                     return v
@@ -677,10 +718,10 @@ def load_bonds() -> pd.DataFrame:
 
     today = date.today().isoformat()
     records = []
-    for row in rows[1:]:
-        if not row or not row[1]:
+    for row in rows:
+        if not row or len(row) <= isin_idx or not row[isin_idx]:
             continue
-        isin = str(row[col.get("ISIN", 1)] or "").strip()
+        isin = str(row[isin_idx] or "").strip()
         if not isin or not isin.startswith("IN"):
             continue
 
@@ -748,6 +789,80 @@ def load_bonds() -> pd.DataFrame:
         _perp = df["Maturity Date"].dt.year >= PERP_YEAR
         df["Perpetual"] = _perp.map({True: "Yes", False: "No"})
         df.loc[_perp, "Days to Maturity"] = pd.NA
+    return df
+
+
+@st.cache_data(ttl=86400, show_spinner=False)   # cache 24 hours
+def _load_bonds_live() -> pd.DataFrame:
+    """Download and parse the active bond list from NSDL. Cached 24 h.
+
+    Raises on any failure (so a failure is never cached)."""
+    headers, rows = _download_nsdl_active()
+    df = _parse_nsdl_rows(headers, rows)
+    if df.empty:
+        raise ValueError("NSDL's list parsed to zero bonds")
+    return df
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _load_bonds_snapshot() -> tuple[pd.DataFrame, str]:
+    """Saved copy of NSDL's active list from this repo -> (bonds, as-of).
+
+    Same raw NSDL columns as the live file, run through the same parser.
+    Cached 1 h. Also accepts local file paths in the two URLs (tests).
+    """
+    raw = pd.read_csv(NSDL_SNAPSHOT_URL, dtype=str, keep_default_na=False)
+    rows = [tuple(v if v != "" else None for v in r)
+            for r in raw.itertuples(index=False, name=None)]
+    df = _parse_nsdl_rows(list(raw.columns), rows)
+    if df.empty:
+        raise ValueError("saved NSDL copy parsed to zero bonds")
+    as_of = ""
+    try:
+        if NSDL_SNAPSHOT_META_URL.startswith("http"):
+            r = requests.get(NSDL_SNAPSHOT_META_URL, timeout=15)
+            r.raise_for_status()
+            meta = json.loads(r.text)
+        else:
+            with open(NSDL_SNAPSHOT_META_URL, encoding="utf-8") as f:
+                meta = json.load(f)
+        as_of = str(meta.get("as_of") or "")
+    except Exception:
+        pass
+    return df, as_of
+
+
+@st.cache_resource
+def _nsdl_state() -> dict:
+    """Process-wide note of where the bond list last came from.
+
+    source: "live" or "snapshot"; as_of: snapshot date (ISO) when on the
+    saved copy; error: last live-download error; retry_after: epoch seconds
+    before which the live download is not re-attempted (so an NSDL outage
+    doesn't make every click wait on a dead server).
+    """
+    return {"source": "live", "as_of": "", "error": "", "retry_after": 0.0}
+
+
+def load_bonds() -> pd.DataFrame:
+    """Active bond list: live from NSDL, else the saved copy in this repo."""
+    state = _nsdl_state()
+    if time.time() >= state["retry_after"]:
+        try:
+            df = _load_bonds_live()
+            state.update(source="live", as_of="", error="", retry_after=0.0)
+            return df
+        except Exception as e:
+            state["error"] = str(e)
+            state["retry_after"] = time.time() + NSDL_RETRY_SECONDS
+    try:
+        df, as_of = _load_bonds_snapshot()
+    except Exception as snap_err:
+        state["retry_after"] = 0.0     # nothing to show: retry live next visit
+        raise NSDLUnavailable(
+            f"{state['error']} (saved copy also unavailable: {snap_err})"
+        ) from snap_err
+    state.update(source="snapshot", as_of=as_of)
     return df
 
 
@@ -1550,6 +1665,12 @@ def _build_universe(today_iso: str) -> pd.DataFrame:
 with st.spinner("Loading bond data from NSDL… (first load takes ~30 seconds)"):
     try:
         df = _build_universe(date.today().isoformat())
+    except NSDLUnavailable as e:
+        st.error("NSDL's bond data service is not responding right now, and "
+                 "no saved copy of the bond list is available yet. Please "
+                 "try again in a few minutes.")
+        st.caption(f"Technical detail: {e}")
+        st.stop()
     except Exception as e:
         st.error(f"Failed to load data from NSDL: {e}")
         st.stop()
@@ -1558,13 +1679,29 @@ if df.empty:
     st.warning("No upcoming bond maturities found.")
     st.stop()
 
+# NSDL down: say so plainly, and date the bond list honestly
+_nsdl = _nsdl_state()
+_bonds_as_of = date.today().strftime("%d %b %Y")
+if _nsdl.get("source") == "snapshot":
+    _snap_txt = ""
+    try:
+        _bonds_as_of = (datetime.fromisoformat(_nsdl.get("as_of") or "")
+                        .strftime("%d %b %Y"))
+        _snap_txt = f" from {_bonds_as_of}"
+    except ValueError:
+        _bonds_as_of = "Saved copy"
+    st.warning(
+        "NSDL's bond data service is not responding right now, so the bond "
+        f"list below is the saved copy{_snap_txt}. Yields and trades are "
+        "unaffected. The live list returns on its own once NSDL is back.")
+
 # Stats row
 today = date.today()
 col1, col2, col3, col4 = st.columns(4)
 col1.metric("Upcoming Bonds", f"{len(df):,}")
 col2.metric("Maturing in 30 days",  f"{(df['Days to Maturity'] <= 30).sum():,}")
 col3.metric("With Yield", f"{df['Yield (%)'].notna().sum():,}")
-col4.metric("Data as of", today.strftime("%d %b %Y"))
+col4.metric("Data as of", _bonds_as_of)
 
 # ------------------------------------------------------------------ #
 # Views (presets), table controls and sidebar filters
@@ -1884,6 +2021,7 @@ with st.sidebar:
         if st.button("↺  Refresh Data", type="secondary", use_container_width=True,
                      help="Clear cached data and reload NSDL, yields and ratings"):
             st.cache_data.clear()
+            _nsdl_state()["retry_after"] = 0.0   # try NSDL live again now
             st.rerun()
 
         # ---- Secondary trades refresh (BSE/NSE) ----
