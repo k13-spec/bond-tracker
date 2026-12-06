@@ -15,6 +15,9 @@ Per-AMC quirks (re-verified 2026-08-20; discovery fallback added 2026-11-23):
     when schemes launch/merge/mature. Month in filename switched from full
     ("15-August-2026") to abbreviated ("15-Aug-2026") with the Aug-2026
     fortnight — both formats are probed.
+  - SBI: predictable docs URL, but the naming drifted and the 30-Nov-2026
+    file was silently missed — filename variants are now probed, with the
+    headless-browser discovery pass as fallback (added 2026-12-06).
   - ABSL: filename convention changes almost every fortnight — several
     variants are probed (zip and xls), and when ALL probes miss (as they
     did every fortnight from 30-Sep-2026 to 15-Nov-2026), a headless-browser
@@ -260,13 +263,57 @@ def fetch(d: date, out: Path):
         if not content:
             print(f"  MISS {scheme} - {dd}-{mon_abbr}|{mon_full}-{yyyy}.xlsx")
 
-    # ---- SBI ----------------------------------------------------------
+    # ---- SBI (predictable URL; naming drifts occasionally — variants are
+    #      probed first, then the same headless-browser discovery used for
+    #      ABSL/UTI. SBI was silently absent from the 30-Nov-2026 snapshot
+    #      when the single hard-coded URL missed with no fallback.) -------
     print("SBI…")
-    u = (f"https://www.sbimf.com/docs/default-source/scheme-portfolios/"
-         f"debt-schemes-fortnightly-portfolio---as-on-{day}{ordsfx}-{mon_full.lower()}-{yyyy}.xlsx")
-    content, _ = try_urls([u])
-    if content: save(out / "sbi" / "sbi.xlsx", content)
-    else: print("  MISS", u)
+    sbi_base = "https://www.sbimf.com/docs/default-source/scheme-portfolios/"
+    sbi_names = []
+    for m in (mon_full.lower(), mon_abbr.lower()):
+        for daytok in (f"{day}{ordsfx}", str(day), dd):
+            sbi_names += [
+                f"debt-schemes-fortnightly-portfolio---as-on-{daytok}-{m}-{yyyy}.xlsx",
+                f"debt-schemes-fortnightly-portfolio-as-on-{daytok}-{m}-{yyyy}.xlsx",
+                f"debt-schemes-fortnightly-portfolio---{daytok}-{m}-{yyyy}.xlsx",
+                f"fortnightly-portfolio---debt-schemes---as-on-{daytok}-{m}-{yyyy}.xlsx",
+            ]
+    seen_sbi = set()
+    sbi_urls = [sbi_base + n for n in sbi_names
+                if not (n in seen_sbi or seen_sbi.add(n))]
+    content, _ = try_urls(sbi_urls)
+    if not content:
+        print("  SBI filename probes all missed — headless-browser discovery…")
+        links = discover_links(
+            "https://www.sbimf.com/portfolios",
+            re.compile(r"fortnight|portfolio", re.I),
+            click_texts=("Fortnightly", "Debt"))
+        cands = [u for u in links
+                 if re.search(r"\.(zip|xlsx?)(\?|$)", u, re.I)
+                 and re.search(r"fortnight", u, re.I)]
+        toks = date_tokens(d)
+        dated = [u for u in cands if any(t in u.lower() for t in toks)]
+        for u in dated:
+            try:
+                r = get(u)
+                if len(r.content) > 5000:
+                    content = r.content
+                    print(f"  SBI discovered via page: {u}")
+                    print("  NOTE: add this SBI filename pattern to the probe "
+                          "list so the fast path works next fortnight.")
+                    break
+            except Exception as e:
+                print(f"  SBI discovered candidate failed ({u}): {e}")
+        if not content and cands:
+            print(f"  SBI discovery found fortnightly files, but none dated "
+                  f"{d.isoformat()} — candidates (is the file published yet?):")
+            for u in cands[:10]:
+                print(f"    {u}")
+    if content:
+        save(out / "sbi" / "sbi.xlsx", content)
+    else:
+        print("  MISS SBI — check sbimf.com → Portfolios → Fortnightly "
+              "Portfolio (Debt) for the new filename")
 
     # ---- ICICI Prudential (zip of per-scheme xlsx) ---------------------
     print("ICICI Pru…")
