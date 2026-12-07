@@ -113,6 +113,18 @@ def main() -> int:
             snapshot_nsdl.main(root)
         except Exception as e:
             print(f"NSDL snapshot skipped: {e}")
+
+    # ---- one-shot MF-yields backfill (30-Nov-2026 SBI/ABSL gap) ------------
+    # Same ride-along pattern as the NSDL snapshot above, because the MF
+    # workflow can't be re-run from Claude sessions. Self-disabling: it
+    # no-ops once the gap is filled or a newer fortnight lands (see
+    # backfill_mf_yields.py); safe to delete this block after mid-Dec-2026.
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        try:
+            import backfill_mf_yields
+            backfill_mf_yields.main(root)
+        except Exception as e:
+            print(f"MF yields backfill skipped: {e}")
     return 0
 
 
