@@ -1,0 +1,17 @@
+MF yields backfill (2026-12-07T15:22:56+05:30): as_of 2026-11-30 is missing Aditya Birla — fetching
+  installing xlrd (runtime bootstrap)...
+  ABSL probes missed — headless-browser discovery…
+  ABSL discovered candidate failed (https://abcscprod.azureedge.net/-/media/bsl/files/resources/fortnightly-portfolio/2026/absl_fortnightly_portfolio_report-30-11-2026.zip): HTTPSConnectionPool(host='abcscprod.azureedge.net', port=443): Max retries exceeded with url: /-/media/bsl/files/resources/fortnightly-portfolio/2026/absl_fortnightly_portfolio_report-30-11-2026.zip (Caused by NameResolutionError("HTTPSConnection(host='abcscprod.azureedge.net', port=443): Failed to resolve 'abcscprod.azureedge.net' ([Errno -2] Name or service not known)"))
+  ABSL discovery candidates not matching 2026-11-30:
+    https://abcscprod.azureedge.net/-/media/bsl/files/resources/fortnightly-portfolio/2026/absl_fortnightly_portfolio_report-30-11-2026.zip
+    https://abcscprod.azureedge.net/-/media/bsl/files/resources/fortnightly-portfolio/2026/absl_fortnightly_portfolio_report-15-11-2026.zip
+    https://abcscprod.azureedge.net/-/media/bsl/files/resources/fortnightly-portfolio/2026/absl_fortnightly_portfolio_report-31-10-2026.zip
+    https://abcscprod.azureedge.net/-/media/bsl/files/resources/fortnightly-portfolio/2026/absl_fortnightly_portfolio_report-15-10-2026.zip
+    https://abcscprod.azureedge.net/-/media/bsl/files/resources/fortnightly-portfolio/2026/absl_fortnightly_portfolio_report-30-09-2026.zip
+    https://abcscprod.azureedge.net/-/media/bsl/files/resources/fortnightly-portfolio/2026/absl_fortnightly_portfolio_report_150926.zip
+    https://abcscprod.azureedge.net/-/media/bsl/files/resources/fortnightly-portfolio/2026/absl_fortnightly_portfolio_report_310826.zip
+    https://abcscprod.azureedge.net/-/media/bsl/files/resources/fortnightly-portfolio/2026/absl_fortnightly_portfolio_report_150826.zip
+    https://abcscprod.azureedge.net/-/media/bsl/files/resources/fortnightly-portfolio/2026/sebi_fortnightly_portfolio_report_310726.zip
+    https://abcscprod.azureedge.net/-/media/bsl/files/resources/fortnightly-portfolio/2026/sebifortnightlyportfolioreport150726.xls
+  ABSL MISS — still unfetchable
+backfill: nothing fetched — repo data left untouched; will retry on the next daily run
