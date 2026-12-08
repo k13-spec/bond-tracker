@@ -46,7 +46,7 @@ import time
 import zipfile
 from datetime import date, datetime
 from pathlib import Path
-from urllib.parse import unquote, urljoin
+from urllib.parse import unquote, urljoin, urlsplit
 
 import requests
 
@@ -331,7 +331,10 @@ def fetch(d: date, out: Path):
     print("Aditya Birla…")
     ddmmyy = f"{dd}{mm}{yy}"
     names = [
-        f"absl_fortnightly_portfolio_report_{ddmmyy}.zip",   # last known good (15-Aug..15-Sep-2026)
+        # current convention (30-Sep-2026 onward, per ABSL's own file list
+        # captured by discovery on 7-Dec-2026): hyphenated dd-mm-yyyy
+        f"absl_fortnightly_portfolio_report-{dd}-{mm}-{yyyy}.zip",
+        f"absl_fortnightly_portfolio_report_{ddmmyy}.zip",   # 15-Aug..15-Sep-2026
         f"sebi_fortnightly_portfolio_report_{ddmmyy}.zip",
         f"sebifortnightlyportfolioreport{ddmmyy}.xls",
         f"sebifortnightlyportfolioreport{ddmmyy}.xlsx",
@@ -355,6 +358,21 @@ def fetch(d: date, out: Path):
             re.compile(r"fortnight", re.I),
             click_texts=("Fortnightly Portfolio", "Fortnightly"))
         cands = [u for u in links if re.search(r"\.(zip|xlsx?)(\?|$)", u, re.I)]
+        # ABSL's page links to a CDN host (abcscprod.azureedge.net) that does
+        # not resolve from GitHub runners — the same /-/media/... path serves
+        # from the main domain, so try that rewrite for every off-domain URL.
+        rewritten = []
+        for u in cands:
+            rewritten.append(u)
+            try:
+                parts = urlsplit(u)
+                if parts.netloc and "adityabirlacapital.com" not in parts.netloc:
+                    rewritten.append(
+                        "https://mutualfund.adityabirlacapital.com" + parts.path
+                        + (("?" + parts.query) if parts.query else ""))
+            except Exception:
+                pass
+        cands = rewritten
         toks = date_tokens(d)
         dated = [u for u in cands if any(t in u.lower() for t in toks)]
         for u in dated:

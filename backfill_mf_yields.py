@@ -149,6 +149,9 @@ def fetch_absl(fd, tmp, deadline):
     _day, _o, mon_full, mon_abbr, yyyy, dd, mm, yy = _date_variants()
     ddmmyy = f"{dd}{mm}{yy}"
     names = [
+        # current convention (30-Sep-2026 onward, per ABSL's own file list
+        # captured by discovery on 7-Dec-2026): hyphenated dd-mm-yyyy
+        f"absl_fortnightly_portfolio_report-{dd}-{mm}-{yyyy}.zip",
         f"absl_fortnightly_portfolio_report_{ddmmyy}.zip",
         f"sebi_fortnightly_portfolio_report_{ddmmyy}.zip",
         f"sebifortnightlyportfolioreport{ddmmyy}.xls",
@@ -169,6 +172,22 @@ def fetch_absl(fd, tmp, deadline):
             re.compile(r"fortnight", re.I),
             click_texts=("Fortnightly Portfolio", "Fortnightly"))
         cands = [u for u in links if re.search(r"\.(zip|xlsx?)(\?|$)", u, re.I)]
+        # ABSL's page links to a CDN host (abcscprod.azureedge.net) that does
+        # not resolve from GitHub runners — the same /-/media/... path serves
+        # from the main domain, so try that rewrite for every off-domain URL.
+        from urllib.parse import urlsplit
+        rewritten = []
+        for u in cands:
+            rewritten.append(u)
+            try:
+                parts = urlsplit(u)
+                if parts.netloc and "adityabirlacapital.com" not in parts.netloc:
+                    rewritten.append(
+                        "https://mutualfund.adityabirlacapital.com" + parts.path
+                        + (("?" + parts.query) if parts.query else ""))
+            except Exception:
+                pass
+        cands = rewritten
         toks = fd.date_tokens(TARGET_D)
         dated = [u for u in cands if any(t in u.lower() for t in toks)]
         for u in dated:
