@@ -1481,6 +1481,34 @@ def _render_yield_history(isin: str) -> None:
         st.caption("One data point so far — the trendline builds up with every "
                    "fortnightly disclosure (5th and 20th of each month).")
 
+    # ---- Excel export of the plotted series (the chart menu only saves PNG/SVG).
+    # Real dates and numbers (not display strings) so it sorts/charts in Excel.
+    _xl = plot.sort_values(["series", "as_of"]).copy()
+    _xl["as_of"] = pd.to_datetime(_xl["as_of"]).dt.date
+    _xl["trade_value_cr"] = pd.to_numeric(_xl["trade_value_cr"], errors="coerce")
+    _xl = _xl.rename(columns={"series": "ISIN", "as_of": "As of", "kind": "Source",
+                              "trade_value_cr": "Trade Value (Cr)",
+                              "holders": "Holders"})
+    _xl = _xl[["ISIN", "As of", "Yield (%)", "Source", "Trade Value (Cr)", "Holders"]]
+    _xbuf = io.BytesIO()
+    with pd.ExcelWriter(_xbuf, engine="openpyxl") as _xw:
+        _xl.to_excel(_xw, sheet_name="Yield series", index=False)
+        _ws = _xw.sheets["Yield series"]
+        for _r in _ws.iter_rows(min_row=2, min_col=2, max_col=5):
+            _r[0].number_format = "DD-MMM-YYYY"
+            _r[1].number_format = "0.00"
+            _r[3].number_format = "#,##0.00"
+        for _col, _w in zip("ABCDEF", (16, 14, 11, 34, 17, 60)):
+            _ws.column_dimensions[_col].width = _w
+        _ws.freeze_panes = "A2"
+    _xname = f"yield_history_{isin}" + (f"_vs_{overlay}" if not ho.empty else "")
+    st.download_button(
+        label=f"Download yield series ({len(_xl):,} points) as Excel",
+        data=_xbuf.getvalue(),
+        file_name=f"{_xname}_{date.today().isoformat()}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
     shown = plot.drop(columns=["Yield (%)"]).rename(columns={"as_of": "As of", "yield": "Yield (%)",
                                  "kind": "Source", "holders": "Holders",
                                  "series": "ISIN"})
