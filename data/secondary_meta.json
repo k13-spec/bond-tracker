@@ -1,13 +1,13 @@
 {
- "last_refresh": "2026-12-18T12:07:31+05:30",
- "last_trade_date": "2026-12-17",
+ "last_refresh": "2026-12-19T11:44:00+05:30",
+ "last_trade_date": "2026-12-18",
  "last_fetch": {
   "window": [
-   "2026-12-16",
-   "2026-12-18"
+   "2026-12-17",
+   "2026-12-19"
   ],
-  "raw_rows": 2275,
-  "rows": 646,
+  "raw_rows": 2314,
+  "rows": 653,
   "failed_chunks": 0,
   "ok": true,
   "transport_used": "curl_cffi",
@@ -17,12 +17,12 @@
     "status": 403,
     "server": "",
     "body": "<HTML><HEAD> <TITLE>Access Denied</TITLE> </HEAD><BODY> <H1>Access Denied</H1>   You don't have permission to access \"http&#58;&#47;&#47;api&#46;bseindia&#46;com&#47;BseIndiaAPI&#47;api&#47;Mkt&#95;De",
-    "at": "2026-12-18T06:37:24Z"
+    "at": "2026-12-19T06:13:54Z"
    },
    {
     "transport": "curl_cffi",
     "ok": true,
-    "at": "2026-12-18T06:37:30Z"
+    "at": "2026-12-19T06:14:00Z"
    }
   ]
  }
